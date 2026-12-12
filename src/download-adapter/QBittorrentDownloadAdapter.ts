@@ -120,13 +120,13 @@ export class QBittorrentDownloadAdapter implements DownloadAdapter {
     public async pause(torrentId: string): Promise<void> {
         await this.sendRequest('/torrents/pause', {
             hashes: torrentId.toLocaleLowerCase()
-        });
+        }, 'POST');
     }
 
     public async resume(torrentId: string): Promise<void> {
         await this.sendRequest('/torrents/resume', {
             hashes: torrentId.toLocaleLowerCase()
-        })
+        }, 'POST');
     }
 
     public async remove(torrentId: string, deleteFiles: boolean): Promise<void> {
@@ -134,7 +134,7 @@ export class QBittorrentDownloadAdapter implements DownloadAdapter {
         await this.sendRequest('/torrents/delete', {
             hashes: torrentId,
             deleteFiles: deleteFiles ? 'true' : 'false'
-        });
+        }, 'POST');
         try {
             await this._databaseService.getCleanUpTaskRepository().addTempFolderPath(info.save_path);
         } catch (e) {
@@ -170,9 +170,15 @@ export class QBittorrentDownloadAdapter implements DownloadAdapter {
         const config = this._configManager.getQBittorrentConfig();
         const username = config.username;
         const password = config.password;
-        const response = await axios.get(`${this._baseUrl}/auth/login`, {
-            params:{ username, password }
-        });
+        const response = await axios.post(
+            `${this._baseUrl}/auth/login`,
+            new URLSearchParams({ username, password }),
+            {
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded'
+                }
+            }
+        );
         if (response.statusText !== 'OK') {
             throw new Error('Auth failed, invalid credential');
         }
@@ -329,12 +335,30 @@ export class QBittorrentDownloadAdapter implements DownloadAdapter {
     /**
      * send request to qbittorrent daemon, when auth failed try re-auth.
      * @param pathname relative path name with the leading slash
-     * @param params params of axios
+     * @param params query params for GET or form-urlencoded fields for POST
+     * @param method HTTP method to use
      * @param retried internal used only
      * @private
      */
-    private async sendRequest(pathname: string, params: any, retried: boolean = false): Promise<any> {
+    private async sendRequest(
+        pathname: string,
+        params: Record<string, string> | null,
+        method: 'GET' | 'POST' = 'GET',
+        retried: boolean = false
+    ): Promise<any> {
         try {
+            if (method === 'POST') {
+                return await axios.post(
+                    this._baseUrl + pathname,
+                    params ? new URLSearchParams(params) : undefined,
+                    {
+                        headers: {
+                            Cookie: this._cookie,
+                            'Content-Type': 'application/x-www-form-urlencoded'
+                        }
+                    }
+                );
+            }
             return await axios.get(this._baseUrl + pathname, {
                 params: params,
                 headers: {Cookie: this._cookie}
@@ -342,7 +366,7 @@ export class QBittorrentDownloadAdapter implements DownloadAdapter {
         } catch (err) {
             if (err.response && err.response.status === 403 && !retried) {
                 await this.login();
-                return this.sendRequest(pathname, params, true);
+                return this.sendRequest(pathname, params, method, true);
             } else {
                 throw err;
             }
