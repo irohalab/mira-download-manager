@@ -419,8 +419,7 @@ export class DownloadService {
             const messages = job.fileMapping.map((mapping) => {
                 const fileIndex = files.findIndex(f => f.name === mapping.filePath);
                 const file = remoteFiles[fileIndex];
-                const msg = this.newMessage(job);
-                msg.videoId = mapping.videoId;
+                const msg = this.newMessage(job, mapping.videoId);
                 msg.videoFile = file;
                 msg.fileMapping = mapping;
                 msg.otherFiles = remoteFiles.filter((f, i) => {
@@ -450,13 +449,20 @@ export class DownloadService {
         }
     }
 
-    private newMessage(job: DownloadJob): DownloadMQMessage {
-        const msg = new DownloadMQMessage();
+    private newMessage(job: DownloadJob, videoId = job.videoId): DownloadMQMessage {
+        // File paths can be edited before a resend. Resolve provider IDs from the original task by video.
+        const task = job.downloadTaskMessage;
+        const file = task?.fileMapping?.find(entry => entry.videoId === videoId);
+        const series = file?.bangumiId ? file : task;
+        const msg = Object.assign(new DownloadMQMessage(), {
+            itemId: series?.itemId,
+            subItemId: file?.subItemId ?? (task?.videoId === videoId ? task?.subItemId : undefined)
+        });
         msg.id = uuid4();
         msg.downloadTaskId = job.id;
-        msg.bangumiId = job.bangumiId;
+        msg.bangumiId = series?.bangumiId ?? job.bangumiId;
         msg.downloadManagerId = this.configManager.applicationId();
-        msg.videoId = job.videoId;
+        msg.videoId = videoId;
         return msg;
     }
 

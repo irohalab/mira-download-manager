@@ -15,7 +15,7 @@
  */
 
 import { load as loadYaml } from 'js-yaml';
-import { resolve } from 'path';
+import { isAbsolute, resolve } from 'path';
 import { readFileSync } from 'fs';
 import { injectable } from 'inversify';
 import { QBittorrentConfig } from '../domain/QBittorrentConfig';
@@ -101,6 +101,14 @@ export class ConfigManagerImpl implements ConfigManager {
 
     public defaultDownloadLocation(): string {
         return ConfigManagerImpl.processPath(this._config.download_location);
+    }
+
+    public subtitleArchiveLocation(): string {
+        const path = process.env.MIRA_SUBTITLE_ARCHIVE_DIR;
+        if (!path || !isAbsolute(path)) {
+            throw new Error('MIRA_SUBTITLE_ARCHIVE_DIR must be an absolute private directory');
+        }
+        return path;
     }
 
     public getQBittorrentConfig(): QBittorrentConfig {

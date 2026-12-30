@@ -20,7 +20,7 @@ import { URL } from 'url';
 import { copyFile, mkdir } from 'fs/promises';
 import { createWriteStream } from 'fs';
 import axios from 'axios';
-import { finished } from 'stream/promises';
+import { pipeline } from 'stream/promises';
 import { basename, dirname, extname } from 'path';
 import { nanoid } from 'nanoid';
 import { DatabaseService } from './DatabaseService';
@@ -38,6 +38,7 @@ export class FileManageService {
     }
 
     public async download(remoteFile: RemoteFile, destPath: string, appId: string): Promise<void> {
+        await mkdir(dirname(destPath), {recursive: true});
         const idHostMap = this._configManager.appIdHostMap();
         const host = idHostMap[appId];
         let remoteUrl: string = null;
@@ -50,6 +51,7 @@ export class FileManageService {
                 } catch (err) {
                     logger.warn(err);
                     this._sentry.capture(err);
+                    throw err;
                 }
                 return;
             } else {
@@ -63,9 +65,10 @@ export class FileManageService {
         } else {
             remoteUrl = remoteFile.fileUri;
         }
-        if (remoteUrl) {
-            await FileManageService.getVideoViaHttp(remoteUrl, destPath);
+        if (!remoteUrl) {
+            throw new Error('Missing output file URL');
         }
+        await FileManageService.getVideoViaHttp(remoteUrl, destPath);
     }
 
     /**
@@ -82,14 +85,10 @@ export class FileManageService {
     }
 
     private static async getVideoViaHttp(sourceUrl: string, savePath: string): Promise<void> {
-        const destDir = dirname(savePath);
-        await mkdir(destDir, {recursive: true});
-        const writer = createWriteStream(savePath);
         const response = await axios.get(sourceUrl, {
             responseType: 'stream'
         });
-        response.data.pipe(writer);
-        await finished(writer);
+        await pipeline(response.data, createWriteStream(savePath));
     }
 
     private static trimEndSlash(pathSeg: string) {
