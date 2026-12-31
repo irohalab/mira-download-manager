@@ -61,6 +61,10 @@ export class FakeConfigManager implements ConfigManager {
         return '';
     }
 
+    public subtitleArchiveLocation(): string {
+        throw new Error('No subtitle archive configured');
+    }
+
     public delugePass(): string {
         return '';
     }

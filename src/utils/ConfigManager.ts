@@ -24,6 +24,7 @@ export interface ConfigManager extends BaseConfigManager {
     delugeRPCUrl(): string;
     delugePass(): string;
     defaultDownloadLocation(): string;
+    subtitleArchiveLocation(): string;
     getQBittorrentConfig(): QBittorrentConfig;
 
     enabledHttps(): boolean;

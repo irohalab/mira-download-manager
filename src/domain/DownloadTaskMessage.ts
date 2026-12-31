@@ -21,7 +21,9 @@ export class DownloadTaskMessage implements MQMessage {
     public id: string;
     public version: string = "1.0";
     public bangumiId: string;
+    public itemId?: string;
+    public subItemId?: string;
     public torrentUrl: string;
-    public fileMapping: FileMapping[];
+    public fileMapping: (FileMapping & { bangumiId?: string; itemId?: string; subItemId?: string })[];
     public videoId: string;
 }

@@ -20,6 +20,7 @@ import {
     DOWNLOAD_MESSAGE_EXCHANGE,
     DOWNLOAD_TASK,
     DOWNLOAD_TASK_QUEUE,
+    OutputArtifactMeta,
     RabbitMQService,
     TYPES,
     VIDEO_FILE_COMPLETE_EXCHANGE,
@@ -32,7 +33,8 @@ import { DownloadTaskMessage } from './domain/DownloadTaskMessage';
 import { DatabaseService } from './service/DatabaseService';
 import { DownloadService } from './service/DownloadService';
 import { DownloadJob } from './entity/DownloadJob';
-import { basename, join } from 'path';
+import { basename, join, relative, sep } from 'path';
+import { mkdir, realpath } from 'fs/promises';
 import { ConfigManager } from './utils/ConfigManager';
 import { FileManageService } from './service/FileManageService';
 import { promisify } from 'util';
@@ -67,6 +69,7 @@ export class DownloadManager {
                 await this.onVideoManagerMessage(msg as VideoManagerMessage);
             } catch (ex) {
                 logger.error(ex);
+                return false;
             }
             return true;
         });
@@ -88,14 +91,34 @@ export class DownloadManager {
     }
 
     private async onVideoManagerMessage(msg: VideoManagerMessage): Promise<void> {
-        const savePath = join(this._configManager.defaultDownloadLocation(), msg.bangumiId);
-        let videoFileDestPathList: string[] = [];
-        // download from video manager
-        for(const processedFile of msg.processedFiles) {
+        const root = this._configManager.defaultDownloadLocation();
+        const savePath = join(root, msg.bangumiId);
+        const files = msg.processedFiles;
+        const typed = files.some(file => file.artifactMeta != null);
+        if (typed && (files.filter(file => file.artifactMeta?.kind === 'video').length !== 1 ||
+            files.some(file => !file.artifactMeta))) {
+            throw new Error('An artifact set requires one video and metadata on every file');
+        }
+        const archive = files.some(file => file.artifactMeta?.kind === 'subtitle' && file.artifactMeta.origin === 'source')
+            ? await this.privateArchivePath(root, msg.bangumiId) : undefined;
+        const artifacts: {filePath: string, artifactMeta: OutputArtifactMeta}[] = [];
+        const videoPaths: string[] = [];
+        for (const processedFile of files) {
             const filename = FileManageService.processFilename(basename(processedFile.filename));
-            const videoFileDestPath = join(savePath, filename);
-            await this._fileManageService.download(processedFile, videoFileDestPath, msg.jobExecutorId);
-            videoFileDestPathList.push(videoFileDestPath);
+            const meta = processedFile.artifactMeta;
+            let destination = savePath;
+            if (!meta || meta.kind === 'video') {
+                videoPaths.push(filename);
+            } else if (meta.kind === 'subtitle' && meta.origin === 'source' && meta.clientPlayable === false && archive) {
+                destination = archive;
+            } else if (meta.kind !== 'subtitle' || meta.origin !== 'ai' || meta.clientPlayable !== true ||
+                (meta.format !== 'vtt' && meta.format !== 'srt')) {
+                throw new Error('Invalid subtitle artifact');
+            }
+            await this._fileManageService.download(processedFile, join(destination, filename), msg.jobExecutorId);
+            if (meta) {
+                artifacts.push({filePath: filename, artifactMeta: meta});
+            }
         }
         // download thumbnail and keyframes image
         let metadata = null;
@@ -119,7 +142,21 @@ export class DownloadManager {
             logger.info({message: 'not processed', video_id: msg.videoId});
         }
         // all work is done at download manager side.
-        await this.publishDownloadComplete(msg, videoFileDestPathList, metadata);
+        await this.publishDownloadComplete(msg, videoPaths, artifacts, metadata);
+    }
+
+    private async privateArchivePath(root: string, bangumiId: string): Promise<string> {
+        if (!/^[\w-]+$/.test(bangumiId)) {
+            throw new Error('Invalid Bangumi ID for subtitle archive');
+        }
+        const directory = join(this._configManager.subtitleArchiveLocation(), bangumiId);
+        await mkdir(directory, {recursive: true, mode: 0o700});
+        const path = await realpath(directory);
+        const fromMedia = relative(await realpath(root), path);
+        if (fromMedia !== '..' && !fromMedia.startsWith(`..${sep}`)) {
+            throw new Error('Subtitle archive must be outside the served media directory');
+        }
+        return path;
     }
 
     private async onDownloadTask(msg: DownloadTaskMessage): Promise<void> {
@@ -135,27 +172,26 @@ export class DownloadManager {
     }
 
     private async publishDownloadComplete(msg: VideoManagerMessage,
-                                          videoFileDestPathList: string[],
+                                          videoPaths: string[],
+                                          artifacts: {filePath: string, artifactMeta: OutputArtifactMeta}[],
                                           metadata: Omit<VideoMetadata, 'thumbnailPath' | 'keyframeImagePathList'> & {thumbnailPath: string, keyframeImagePathList: string[]}): Promise<void> {
-        let normalizedVideoFileDestPath: string[];
-        // save relative path, relative to bangumi folder
-        normalizedVideoFileDestPath = videoFileDestPathList.map((videoFileDestPath) => {
-            return videoFileDestPath.substring(videoFileDestPath.indexOf(msg.bangumiId) + msg.bangumiId.length + 1, videoFileDestPath.length)
-        });
-
         if (metadata && metadata.thumbnailPath) {
             metadata.thumbnailPath = metadata.thumbnailPath.substring(metadata.thumbnailPath.indexOf(msg.bangumiId), metadata.thumbnailPath.length);
         }
         if (metadata && metadata.keyframeImagePathList) {
             metadata.keyframeImagePathList = metadata.keyframeImagePathList.map(p => p.substring(p.indexOf(msg.bangumiId), p.length));
         }
-        const message = {} as VideoFileCompleteMessage;
-        message.id = randomUUID();
-        message.videoId = msg.videoId;
-        message.bangumiId = msg.bangumiId;
-        message.filePathList = normalizedVideoFileDestPath;
-        message.metadata = metadata;
-
-        await this._mqService.publish(VIDEO_FILE_COMPLETE_EXCHANGE, VIDEO_FILE_COMPLETE_ROUTING_KEY, message);
+        const message: VideoFileCompleteMessage = {
+            id: randomUUID(),
+            version: msg.version,
+            videoId: msg.videoId,
+            bangumiId: msg.bangumiId,
+            filePathList: videoPaths,
+            ...(artifacts.length ? {artifacts} : {}),
+            metadata
+        };
+        if (!await this._mqService.publish(VIDEO_FILE_COMPLETE_EXCHANGE, VIDEO_FILE_COMPLETE_ROUTING_KEY, message)) {
+            throw new Error('Failed to publish video file completion');
+        }
     }
 }

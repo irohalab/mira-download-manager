@@ -1,6 +1,6 @@
 {
    "name": "mira-download-manager",
-   "version": "2.3.1",
+   "version": "2.4.0",
    "description": "manage download of video files",
    "devDependencies": {
       "@types/amqplib": "^0.10.8",
@@ -19,7 +19,7 @@
    "dependencies": {
       "@aws-sdk/client-s3": "^3.821.0",
       "@aws-sdk/lib-storage": "^3.1101.0",
-      "@irohalab/mira-shared": "5.4.1",
+      "@irohalab/mira-shared": "5.5.0",
       "@mikro-orm/core": "^6.6.16",
       "@mikro-orm/migrations": "^6.6.16",
       "@mikro-orm/postgresql": "^6.6.16",
